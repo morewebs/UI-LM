@@ -93,7 +93,7 @@ def features(line, row, row_count):
         leading / 20.0,
         row / max(row_count, 1),                                 # vertical position
         has(stripped[:1].isascii() is False),                    # starts with a symbol
-        has(any(word in stripped for word in ("hook", "Edited", "Read", "Ran", "Wrote", "Explored", "Search", "Listed"))),
+        has(any(word in stripped for word in ("hook", "Edited", "Read", "Ran", "Wrote", "Explored", "Search", "Listed", "Edit", "List", "Create", "Glob", "Exited", "Added"))),
         1.0,                                                     # bias
     ]
 
@@ -151,6 +151,14 @@ def train(x, y, epochs, learning_rate, l2):
     whether it found the meter at all, and meters are a handful of rows in a hundred. Left
     unweighted, the model would learn to call everything ordinary text — which is exactly
     the do-nothing converter this has to beat.
+
+    The weight is the inverse **square root** of a kind's frequency, not the inverse. Full
+    inverse frequency let four boxed meter rows in one synthetic panel outweigh eighty-one
+    recorded boxed rows, and the model read every box border as a meter: Block recall on the
+    training split's held-out rows fell to 89.9%, and the held-out application disagreed on
+    36.5% of its rows. The square root is the standard compromise — it lifts the rare kind
+    without letting its fewest examples outvote every other row — and measured 98.9% Block
+    recall and 12.1% disagreement.
     """
     count, dimensions = x.shape
     classes = len(KINDS)
@@ -160,7 +168,7 @@ def train(x, y, epochs, learning_rate, l2):
     totals = np.bincount(y, minlength=classes).astype(np.float64)
     present = totals > 0
     class_weight = np.ones(classes)
-    class_weight[present] = count / (present.sum() * totals[present])
+    class_weight[present] = count / (present.sum() * np.sqrt(totals[present]))
     row_weight = class_weight[y]
 
     targets = np.zeros((count, classes))

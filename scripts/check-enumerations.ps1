@@ -37,8 +37,10 @@ $checked = 0
 foreach ($file in $files) {
     if (-not (Test-Path $file)) { continue }
     $text = Get-Content -LiteralPath $file -Raw -Encoding UTF8
-    # A regex alternation of kind names, as written in a filter or a pattern.
-    foreach ($m in [regex]::Matches($text, '\b((?:Block|ToolCall|Meter|Diff|Thought|Frame|Table)(?:\|(?:Block|ToolCall|Meter|Diff|Thought|Frame|Table))+)\b')) {
+    # A regex alternation of three or more kind names, as written in a filter or a pattern. A script may legitimately
+    # care about two kinds alone - `retrain.ps1` asks whether a corpus holds Thought or ToolCall - so two-name lists are
+    # ignored, exactly as the header says. The pattern previously admitted two and flagged that probe as incomplete.
+    foreach ($m in [regex]::Matches($text, '\b((?:Block|ToolCall|Meter|Diff|Thought|Frame|Table)(?:\|(?:Block|ToolCall|Meter|Diff|Thought|Frame|Table)){2,})\b')) {
         $checked++
         $named = @($m.Groups[1].Value -split '\|' | Select-Object -Unique)
         $missing = @($kinds | Where-Object { $named -notcontains $_ })

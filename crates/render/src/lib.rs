@@ -436,8 +436,12 @@ fn escape(text: &str) -> String {
 ///
 /// It now also reads markup it did not write. A `<table>` whose cells carry no `class` becomes aligned columns, which is
 /// what a terminal would have drawn; anything else becomes one line per block element, with tags removed and entities
-/// decoded.
+/// decoded. A container the document's own stylesheet lays out in a row becomes one line of its children, one space
+/// apart, and a row it lays out vertically stays a column.
 pub fn lines_from_html(document: &str) -> Vec<String> {
+    // The document's own stylesheet is read before it is stripped: a page that states its children are in a row is
+    // read as a row (ADR 0010).
+    let rules = style_rules(document);
     // A real page carries its code as text nodes: the Python documentation read as 7,718 lines, the first of which were
     // `document.addEventListener(...)`. Script and style are not content (round 132).
     let cleaned = strip_code(document);
@@ -461,7 +465,7 @@ pub fn lines_from_html(document: &str) -> Vec<String> {
     }
     // One pass first: it sees prose, lists, headings and a form together, in the order the page draws them. The two older
     // readers stay as a fallback until the merged one has run on every document in the corpus (round 71).
-    let flow = crate::lines_of_flow(html);
+    let flow = crate::lines_of_flow(html, &rules);
     if !flow.is_empty() {
         return flow;
     }
@@ -710,12 +714,469 @@ fn decode(fragment: &str, collapse: bool) -> String {
     }
 }
 
+/// What a document's stylesheet says about which of its containers lays children out in a row.
+///
+/// The reader is not a layout engine: no widths, no positions, no media queries. It reads the one fact a document can
+/// state without geometry - `display: flex` across its children, or a grid of two or more tracks - and draws that row
+/// as one line of cells. Everything else in the stylesheet is ignored on purpose (ADR 0010).
+struct StyleRule {
+    tag: Option<String>,
+    classes: Vec<String>,
+    id: Option<String>,
+    declarations: Vec<(String, String)>,
+}
+
+/// The layout declarations carried by every `<style>` block in the document.
+fn style_rules(document: &str) -> Vec<StyleRule> {
+    let lowered = document.to_ascii_lowercase();
+    let mut rules = Vec::new();
+    let mut from = 0;
+    while let Some(offset) = lowered[from..].find("<style") {
+        let start = from + offset;
+        let Some(open_end) = document[start..].find('>').map(|at| start + at) else {
+            break;
+        };
+        let Some(close) = lowered[start..].find("</style").map(|at| start + at) else {
+            break;
+        };
+        parse_stylesheet(&document[open_end + 1..close], &mut rules);
+        from = close + "</style".len();
+    }
+    rules
+}
+
+/// The rules of one stylesheet body, as far as layout is concerned: selector lists and brace blocks, `@` blocks skipped.
+fn parse_stylesheet(css: &str, rules: &mut Vec<StyleRule>) {
+    let mut from = 0;
+    while let Some(offset) = css[from..].find('{') {
+        let open = from + offset;
+        let selector = css[from..open].trim();
+        let Some(close) = matching_brace(css, open) else {
+            break;
+        };
+        if !selector.starts_with('@') {
+            let declarations = layout_declarations(&css[open + 1..close]);
+            if !declarations.is_empty() {
+                for item in selector.split(',') {
+                    if let Some(rule) = parse_selector(item.trim(), &declarations) {
+                        rules.push(rule);
+                    }
+                }
+            }
+        }
+        from = close + 1;
+    }
+}
+
+/// The index of the `}` that closes the `{` at `open`, counting nesting - an `@media` block holds other blocks.
+fn matching_brace(css: &str, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, character) in css[open..].char_indices() {
+        match character {
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(open + index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The declarations that decide whether children are in a row; anything a terminal cannot use is not collected.
+fn layout_declarations(body: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for piece in body.split(';') {
+        let Some(colon) = piece.find(':') else {
+            continue;
+        };
+        let property = piece[..colon].trim().to_ascii_lowercase();
+        let value = piece[colon + 1..].trim().to_ascii_lowercase();
+        if is_layout_property(&property) {
+            set_declaration(&mut out, &property, &value);
+        }
+    }
+    out
+}
+
+fn is_layout_property(property: &str) -> bool {
+    matches!(
+        property,
+        "display" | "flex-direction" | "flex-flow" | "grid-template-columns" | "grid-auto-flow"
+    )
+}
+
+fn set_declaration(list: &mut Vec<(String, String)>, property: &str, value: &str) {
+    if let Some(existing) = list.iter_mut().find(|(name, _)| name == property) {
+        existing.1 = value.to_owned();
+    } else {
+        list.push((property.to_owned(), value.to_owned()));
+    }
+}
+
+/// One compound selector - `div.flex`, `.row`, `#main` - and the declarations it reaches.
+fn parse_selector(item: &str, declarations: &[(String, String)]) -> Option<StyleRule> {
+    let item = item.split(':').next().unwrap_or_default();
+    if item.is_empty()
+        || item.contains(' ')
+        || item.contains('>')
+        || item.contains('+')
+        || item.contains('~')
+        || item.contains('[')
+    {
+        return None;
+    }
+    let mut rest = item;
+    let mut tag = String::new();
+    while let Some(character) = rest.chars().next() {
+        if character.is_ascii_alphanumeric() || character == '-' {
+            tag.push(character);
+            rest = &rest[character.len_utf8()..];
+        } else {
+            break;
+        }
+    }
+    let mut classes = Vec::new();
+    let mut id = None;
+    while !rest.is_empty() {
+        let marker = rest.chars().next()?;
+        if marker != '.' && marker != '#' {
+            return None;
+        }
+        let name = &rest[marker.len_utf8()..];
+        let length = name
+            .find(|character: char| {
+                !(character.is_ascii_alphanumeric() || character == '-' || character == '_')
+            })
+            .unwrap_or(name.len());
+        if length == 0 {
+            return None;
+        }
+        let token = name[..length].to_ascii_lowercase();
+        if marker == '.' {
+            classes.push(token);
+        } else {
+            id = Some(token);
+        }
+        rest = &name[length..];
+    }
+    Some(StyleRule {
+        tag: if tag.is_empty() {
+            None
+        } else {
+            Some(tag.to_ascii_lowercase())
+        },
+        classes,
+        id,
+        declarations: declarations.to_vec(),
+    })
+}
+
+/// Whether a rule reaches an element with this tag, classes and id.
+fn selector_matches(rule: &StyleRule, tag: &str, classes: &[String], id: Option<&str>) -> bool {
+    if let Some(wanted) = &rule.tag {
+        if !wanted.eq_ignore_ascii_case(tag) {
+            return false;
+        }
+    }
+    if let Some(wanted) = &rule.id {
+        if id != Some(wanted.as_str()) {
+            return false;
+        }
+    }
+    rule.classes.iter().all(|wanted| {
+        classes
+            .iter()
+            .any(|found| found.eq_ignore_ascii_case(wanted))
+    })
+}
+
+/// The layout declarations that reach this element: matching rules in document order, then the inline `style`, which
+/// wins - the same precedence a browser gives them for the one fact this reader reads.
+fn element_declarations(open_tag: &str, rules: &[StyleRule]) -> Vec<(String, String)> {
+    let tag: String = open_tag
+        .trim_start_matches('<')
+        .chars()
+        .take_while(|character| character.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let classes: Vec<String> = attribute(open_tag, "class")
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(|token| token.to_ascii_lowercase())
+        .collect();
+    let id = attribute(open_tag, "id");
+    let mut declarations = Vec::new();
+    for rule in rules {
+        if selector_matches(rule, &tag, &classes, id.as_deref()) {
+            for (property, value) in &rule.declarations {
+                set_declaration(&mut declarations, property, value);
+            }
+        }
+    }
+    if let Some(style) = attribute(open_tag, "style") {
+        for piece in style.split(';') {
+            let Some(colon) = piece.find(':') else {
+                continue;
+            };
+            let property = piece[..colon].trim().to_ascii_lowercase();
+            let value = piece[colon + 1..].trim().to_ascii_lowercase();
+            if is_layout_property(&property) {
+                set_declaration(&mut declarations, &property, &value);
+            }
+        }
+    }
+    declarations
+}
+
+/// Whether these declarations put the element's children in a row.
+fn is_horizontal(declarations: &[(String, String)]) -> bool {
+    let value_of = |property: &str| {
+        declarations
+            .iter()
+            .find(|(name, _)| name == property)
+            .map(|(_, value)| value.as_str())
+    };
+    match value_of("display").unwrap_or("") {
+        "flex" | "inline-flex" => !matches!(
+            value_of("flex-direction").unwrap_or("row"),
+            "column" | "column-reverse"
+        ),
+        "grid" | "inline-grid" => {
+            value_of("grid-auto-flow").is_some_and(|flow| flow.contains("column"))
+                || value_of("grid-template-columns")
+                    .map(track_count)
+                    .unwrap_or(0)
+                    >= 2
+        }
+        _ => false,
+    }
+}
+
+/// How many tracks a `grid-template-columns` value declares. `repeat(3, 1fr)` is three, `1fr 2fr` is two, and a
+/// `repeat(auto-fit, ...)` is one, because its count depends on a width this reader does not have.
+fn track_count(value: &str) -> usize {
+    let value = value.trim();
+    if value.is_empty() || value == "none" {
+        return 0;
+    }
+    let mut tokens = Vec::new();
+    let mut depth = 0i32;
+    let mut token = String::new();
+    for character in value.chars() {
+        match character {
+            '(' => {
+                depth += 1;
+                token.push(character);
+            }
+            ')' => {
+                depth -= 1;
+                token.push(character);
+            }
+            character if character.is_whitespace() && depth == 0 => {
+                if !token.is_empty() {
+                    tokens.push(std::mem::take(&mut token));
+                }
+            }
+            character => token.push(character),
+        }
+    }
+    if !token.is_empty() {
+        tokens.push(token);
+    }
+    tokens
+        .iter()
+        .map(|token| {
+            token
+                .strip_prefix("repeat(")
+                .and_then(|rest| {
+                    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                    digits.parse::<usize>().ok()
+                })
+                .unwrap_or(1)
+        })
+        .sum()
+}
+
+/// The direct children of a container when **every** one is a block holding one line of text and nothing else sits at
+/// depth zero. `None` is the answer for anything the row rule cannot state without guessing - an inline child, a child
+/// that holds blocks, a `<br>`, stray text - and the caller then leaves the document reading as it did before.
+fn simple_cells(html: &str, open_end: usize, close_at: usize) -> Option<Vec<String>> {
+    let inner = &html[open_end + 1..close_at];
+    let mut cells = Vec::new();
+    let mut at = 0usize;
+    let mut depth = 0usize;
+    while at < inner.len() {
+        let Some(offset) = inner[at..].find('<') else {
+            if depth == 0 && !inner[at..].trim().is_empty() {
+                return None;
+            }
+            break;
+        };
+        let start = at + offset;
+        if depth == 0 && !inner[at..start].trim().is_empty() {
+            return None;
+        }
+        if inner[start..].starts_with("<!--") {
+            let end = inner[start + 4..].find("-->").map(|x| start + 4 + x)?;
+            at = end + 3;
+            continue;
+        }
+        let tag_end = inner[start..].find('>').map(|x| start + x)?;
+        let tag = &inner[start..=tag_end];
+        let lowered = tag.to_ascii_lowercase();
+        let name: String = lowered
+            .trim_start_matches('<')
+            .trim_start_matches('/')
+            .chars()
+            .take_while(|character| character.is_ascii_alphanumeric())
+            .collect();
+        if lowered.starts_with("</") {
+            if depth == 0 {
+                return None;
+            }
+            depth -= 1;
+            at = tag_end + 1;
+            continue;
+        }
+        let self_closing = lowered.ends_with("/>");
+        if depth > 0 {
+            if !self_closing && !is_void(&name) {
+                depth += 1;
+            }
+            at = tag_end + 1;
+            continue;
+        }
+        if is_void(&name) || !CHILDREN.contains(&name.as_str()) {
+            return None;
+        }
+        if matches!(name.as_str(), "pre" | "table" | "form" | "li") {
+            return None;
+        }
+        let close = crate::close_of(inner, tag_end, &name)?;
+        let child_inner = &inner[tag_end + 1..close];
+        if contains_child_block(child_inner) {
+            return None;
+        }
+        let prepared = normalize_inline(child_inner);
+        if prepared.contains('\n') {
+            return None;
+        }
+        let text = text_of_collapsed(&prepared).trim().to_owned();
+        if text.is_empty() {
+            return None;
+        }
+        cells.push(text);
+        at = close + name.len() + 3; // past `</name>`
+    }
+    if cells.is_empty() {
+        None
+    } else {
+        Some(cells)
+    }
+}
+
+/// Whether a fragment opens any block element the container scanner knows.
+fn contains_child_block(fragment: &str) -> bool {
+    CHILDREN.iter().any(|name| {
+        let open = format!("<{name}");
+        let mut from = 0;
+        while let Some(offset) = fragment[from..].find(&open) {
+            let start = from + offset;
+            if let Some(after) = fragment[start + open.len()..].chars().next() {
+                if matches!(after, '>' | ' ' | '\t' | '\n' | '\r' | '/') {
+                    return true;
+                }
+            }
+            from = start + 1;
+        }
+        false
+    })
+}
+
+fn is_void(name: &str) -> bool {
+    matches!(
+        name,
+        "br" | "hr"
+            | "img"
+            | "input"
+            | "meta"
+            | "link"
+            | "source"
+            | "area"
+            | "base"
+            | "col"
+            | "embed"
+            | "param"
+            | "track"
+            | "wbr"
+    )
+}
+
+/// Every container the document's own stylesheet lays out in a row, and the line it makes: its children's text, one
+/// space apart - a width cannot be recovered from a class name, so only the row itself is truthful (ADR 0010).
+fn horizontal_rows(html: &str, rules: &[StyleRule]) -> Vec<(usize, usize, String)> {
+    let mut rows = Vec::new();
+    for name in [
+        "div", "section", "article", "aside", "main", "header", "nav", "footer",
+    ] {
+        let open = format!("<{name}");
+        let mut from = 0;
+        while let Some(offset) = html[from..].find(&open) {
+            let start = from + offset;
+            let after = html[start + open.len()..].chars().next();
+            if !matches!(
+                after,
+                Some('>') | Some(' ') | Some('\t') | Some('\n') | Some('\r')
+            ) {
+                from = start + 1;
+                continue;
+            }
+            let Some(open_end) = html[start..].find('>').map(|x| start + x) else {
+                break;
+            };
+            let Some(close_at) = close_of(html, open_end, name) else {
+                break;
+            };
+            if is_horizontal(&element_declarations(&html[start..=open_end], rules)) {
+                if let Some(cells) = simple_cells(html, open_end, close_at) {
+                    if cells.len() >= 2 {
+                        rows.push((start, close_at + name.len() + 3, cells.join(" ")));
+                    }
+                }
+            }
+            from = open_end + 1;
+        }
+    }
+    rows.sort_by_key(|(start, _, _)| *start);
+    let mut kept: Vec<(usize, usize, String)> = Vec::new();
+    for row in rows {
+        if !kept
+            .iter()
+            .any(|(start, end, _)| row.0 >= *start && row.0 < *end)
+        {
+            kept.push(row);
+        }
+    }
+    kept
+}
+
 /// Every element of a document in **one** pass, in the order it appears, each in the shape a terminal gives it.
 ///
 /// This exists because the two readers it replaces - blocks, then forms - had a fallback between them, so a page holding
 /// prose **and** a form lost the form: the second reader only ran when the first produced nothing (rounds 69-71).
-fn lines_of_flow(html: &str) -> Vec<String> {
+fn lines_of_flow(html: &str, rules: &[StyleRule]) -> Vec<String> {
     let mut found: Vec<(usize, &'static str, String)> = Vec::new();
+    // The rows the document's own stylesheet states come first, one line each, and every element they cover is not
+    // read again underneath: a row's cells belong to the row (ADR 0010).
+    let rows = horizontal_rows(html, rules);
+    for (start, _, text) in &rows {
+        found.push((*start, "row", text.clone()));
+    }
+    let covered = |at: usize| rows.iter().any(|(start, end, _)| at >= *start && at < *end);
     for name in [
         "h1", "h2", "h3", "h4", "li", "p", "pre", "div", "label", "dt", "dd", "summary", "header",
         "nav", "footer", "section", "article", "aside", "main",
@@ -726,6 +1187,10 @@ fn lines_of_flow(html: &str) -> Vec<String> {
         let mut from = 0;
         while let Some(offset) = html[from..].find(&open) {
             let start = from + offset;
+            if covered(start) {
+                from = start + 1;
+                continue;
+            }
             // The tag name must end here: `<p` is a prefix of `<pre`, so a scan for one matched both and every code block
             // was emitted twice - once as a paragraph and once as itself (round 85).
             let after_name = html[start + 1 + name.len()..].chars().next();
@@ -823,6 +1288,10 @@ fn lines_of_flow(html: &str) -> Vec<String> {
     let mut at = 0;
     while let Some(offset) = html[at..].find('<') {
         let start = at + offset;
+        if covered(start) {
+            at = start + 1;
+            continue;
+        }
         let Some(open_end) = html[start..].find('>').map(|x| start + x) else {
             break;
         };
@@ -913,19 +1382,21 @@ fn close_of(html: &str, open_end: usize, name: &str) -> Option<usize> {
     let mut at = open_end;
     while at < html.len() {
         let next_open = html[at..].find(&open).map(|x| at + x);
-        let next_close = html[at..].find(&close).map(|x| at + x);
-        let (Some(open_at), Some(close_at)) = (next_open, next_close) else {
-            return next_close;
-        };
-        if open_at < close_at {
-            depth += 1;
-            at = open_at + open.len();
-        } else {
-            depth -= 1;
-            if depth == 0 {
-                return Some(close_at);
+        // A close with no further open is a close: the old version returned the nearest close whenever the last child
+        // was the last `<div>` in the document, so the outer container took a child's close as its own (ADR 0010).
+        let close_at = html[at..].find(&close).map(|x| at + x)?;
+        match next_open {
+            Some(open_at) if open_at < close_at => {
+                depth += 1;
+                at = open_at + open.len();
             }
-            at = close_at + close.len();
+            _ => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(close_at);
+                }
+                at = close_at + close.len();
+            }
         }
     }
     None
@@ -1154,7 +1625,7 @@ mod tests {
     fn one_pass_keeps_prose_and_a_form_in_order() {
         let html = "<h1>Sign up</h1><p>Fill this in.</p><form><label>Name</label>\
                     <input value=\"Jane\"><button>Save</button></form><p>Thanks.</p>";
-        let lines = lines_of_flow(html);
+        let lines = lines_of_flow(html, &style_rules(html));
         assert_eq!(
             lines,
             vec![
@@ -1167,6 +1638,80 @@ mod tests {
                 "Thanks."
             ],
             "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_stylesheet_row_reads_as_a_row() {
+        // A document that says its children are in a row is read as a row: each block cell becomes one line with its
+        // siblings, one space apart (ADR 0010).
+        let html = "<style>.row{display:flex}</style>\
+                    <div class=\"row\"><div>Name</div><div>Status</div></div>";
+        assert_eq!(lines_from_html(html), vec!["Name Status"]);
+    }
+
+    #[test]
+    fn a_flex_column_stays_a_column() {
+        // `flex-direction: column` is the document saying the opposite; the children must not be glued into one line.
+        let html = "<style>.col{display:flex;flex-direction:column}</style>\
+                    <div class=\"col\"><div>Name</div><div>Status</div></div>";
+        assert_eq!(lines_from_html(html), vec!["Name", "Status"]);
+    }
+
+    #[test]
+    fn an_inline_style_states_a_row_too() {
+        let html = "<div style=\"display:flex\"><div>one</div><div>two</div></div>";
+        assert_eq!(lines_from_html(html), vec!["one two"]);
+    }
+
+    #[test]
+    fn a_grid_needs_two_tracks_to_be_a_row() {
+        let one = "<style>.g{display:grid}</style><div class=\"g\"><div>a</div><div>b</div></div>";
+        assert_eq!(lines_from_html(one), vec!["a", "b"]);
+        let two = "<style>.g{display:grid;grid-template-columns:1fr 2fr}</style>\
+                   <div class=\"g\"><div>a</div><div>b</div></div>";
+        assert_eq!(lines_from_html(two), vec!["a b"]);
+    }
+
+    #[test]
+    fn a_flex_row_holding_blocks_is_not_glued_into_a_line() {
+        // A card holding a heading and prose is not a cell: joining it would put a whole document on one line.
+        let html = "<style>.row{display:flex}</style>\
+                    <div class=\"row\"><div><h2>One</h2><p>First.</p></div><div><h2>Two</h2><p>Second.</p></div></div>";
+        let lines = lines_from_html(html);
+        assert_eq!(
+            lines,
+            vec!["One", "---", "First.", "Two", "---", "Second."],
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_class_prefix_does_not_match_a_selector() {
+        // `.flex` must not reach `flex-1`: a selector matches a whole class token, not a prefix.
+        let html = "<style>.flex{display:flex}</style>\
+                    <div class=\"flex-1\"><div>a</div><div>b</div></div>";
+        assert_eq!(lines_from_html(html), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn the_framework_fixture_reads_its_rows_side_by_side() {
+        // The shape a framework emits, held by `check-html-to-tui`: a flex row of block cells is a row of a terminal.
+        let html = "<!doctype html><html><head><style>.flex{display:flex}.flex-col{flex-direction:column}.flex-1{flex:1}</style></head><body>\
+<div class=\"min-h-screen flex flex-col\">\
+  <div class=\"flex items-center justify-between\"><span class=\"text-xl\">Dashboard</span><span class=\"text-sm\">Settings</span></div>\
+  <div class=\"flex\"><div class=\"flex-1\">Name</div><div class=\"flex-1\">Status</div><div class=\"flex-1\">Uptime</div></div>\
+  <div class=\"flex\"><div class=\"flex-1\">api</div><div class=\"flex-1\">running</div><div class=\"flex-1\">4d 2h</div></div>\
+  <div class=\"flex\"><div class=\"flex-1\">worker</div><div class=\"flex-1\">stopped</div><div class=\"flex-1\">-</div></div>\
+</div></body></html>";
+        assert_eq!(
+            lines_from_html(html),
+            vec![
+                "Dashboard Settings",
+                "Name Status Uptime",
+                "api running 4d 2h",
+                "worker stopped -"
+            ]
         );
     }
 

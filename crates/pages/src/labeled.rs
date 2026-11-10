@@ -93,7 +93,7 @@ fn adjusted(labels: &[String], text: &[String]) -> Vec<String> {
             // and the model called none of them a tool call; the guard could only remove labels, so
             // they stayed plain blocks. A thought carries the same mark and says so, and is checked
             // first — exactly the order the reader uses.
-            if crate::tool_marker(line).is_some() {
+            if crate::is_tool_line(line) {
                 return if is_thought_row(line) {
                     "Thought".to_owned()
                 } else {
@@ -142,11 +142,11 @@ fn adjusted(labels: &[String], text: &[String]) -> Vec<String> {
                 // and refused every thought on a titled pane another time; asking the reader
                 // cannot drift from the reader.
                 "Thought" if !is_thought_row(line) => "Block".to_owned(),
-                // A tool call is marked by the mark the application draws for it. A row that
-                // merely begins with a verb is prose: `Read notes.txt first line` is the
-                // user's own message echoed back, and calling it a tool call cut a block in
-                // two on the one screen where it appeared.
-                "ToolCall" if crate::tool_marker(line).is_none() => "Block".to_owned(),
+                // A tool call is marked by the mark the application draws for it, and a bullet
+                // counts only for a measured tool verb: `Read notes.txt first line` without a
+                // mark is the user's own message echoed back, and `• The first line is` with one
+                // is prose (ADR 0011).
+                "ToolCall" if !crate::is_tool_line(line) => "Block".to_owned(),
                 "Meter" if as_meter(&[line.to_owned()]).is_none() => "Block".to_owned(),
                 other => other.to_owned(),
             }

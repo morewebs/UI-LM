@@ -1729,9 +1729,35 @@ pub(crate) fn undecorated(line: &str) -> &str {
 pub(crate) fn is_thought_word(tool: &str) -> bool {
     tool.eq_ignore_ascii_case("thought") || tool.eq_ignore_ascii_case("thinking")
 }
+/// The words measured after a bullet when the row is a tool call.
+///
+/// Freebuff's 371 bullet rows spell exactly six verbs; Codex adds five more. Every other bullet the corpus holds
+/// is prose - `The first line is`, `I'm switching`, `Working (7s ...)`, `Bash shell failed` - and a capital letter
+/// cannot tell them apart. The diamond is not in this list because it is unconditional: Grok marks a tool with
+/// `♦` and prose with nothing (ADR 0011).
+const TOOL_VERBS: [&str; 11] = [
+    "Read", "Edit", "List", "Create", "Search", "Glob", "Ran", "Explored", "Exited", "Edited",
+    "Added",
+];
+
 /// Whether a line is a tool line.
-fn is_tool_line(line: &str) -> bool {
-    tool_marker(line).is_some()
+///
+/// The diamond always is. A bullet is one only when the word after it is a measured tool verb, or names
+/// reasoning (`• Thinking`, which the Thought rule takes next). The reader and the label path ask this one
+/// function, so a row cannot be a tool call in one builder and prose in the other.
+pub(crate) fn is_tool_line(line: &str) -> bool {
+    let Some((marker, rest)) = tool_marker(line) else {
+        return false;
+    };
+    if marker == TOOL_GLYPH_TEXT {
+        return true;
+    }
+    let word: String = rest
+        .trim_start()
+        .chars()
+        .take_while(|character| character.is_alphabetic())
+        .collect();
+    TOOL_VERBS.contains(&word.as_str()) || is_thought_word(&word)
 }
 
 /// The glyph that marks a tool row, and the text after it — for either application seen so far.
@@ -3822,6 +3848,42 @@ mod tests {
                 .iter()
                 .any(|component| component.component == "ToolCall"),
             "a read is still a tool call: {page:?}"
+        );
+    }
+
+    #[test]
+    fn a_prose_bullet_in_the_screen_is_not_a_tool_row() {
+        // The reader's grouping asks the same predicate as the label path: Codex wraps its answer in the bullet it
+        // uses for tool rows, and only a measured verb makes the row a tool (ADR 0011).
+        let page = page_from_frame(
+            &frame_of(
+                &[
+                    "  \u{2022} Ran Get-Content notes.txt",
+                    "  \u{2022} The first line is: alpha",
+                ],
+                60,
+            ),
+            "s",
+        );
+        let tool = page
+            .create_surface
+            .components
+            .iter()
+            .find(|component| component.component == "ToolCall")
+            .unwrap_or_else(|| panic!("the measured verb is a tool row: {page:?}"));
+        let Body::ToolCall { calls, .. } = &tool.body else {
+            panic!("a ToolCall carries its calls: {tool:?}");
+        };
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].tool, "Ran");
+        assert_eq!(
+            page.create_surface
+                .components
+                .iter()
+                .filter(|component| component.component == "ToolCall")
+                .count(),
+            1,
+            "the prose bullet is not a second tool row: {page:?}"
         );
     }
 

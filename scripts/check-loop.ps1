@@ -19,8 +19,9 @@ if (-not (Test-Path $capture) -or -not (Test-Path $serve)) {
     exit 1
 }
 
-# A recording whose pages hold shortcuts: the Grok startup card.
-$session = Join-Path $repo "eval\unseen\unseen-listing"
+# A recording whose pages hold shortcuts: the Grok startup card. It moved from eval/unseen to the kept training corpus
+# when the installed application stopped completing turns (ADR 0012); the recording is the same one.
+$session = Join-Path $repo "corpus\grok-legacy\unseen-listing"
 if (-not (Test-Path $session)) {
     Write-Host "the shortcut-bearing recording is not on this machine, so the loop was not measured"
     exit 1

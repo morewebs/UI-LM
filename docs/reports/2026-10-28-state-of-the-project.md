@@ -28,16 +28,16 @@ the code constructs.
 | a screen's text becomes a page holding real components | every evaluation set at 100% |
 | a page draws back into a terminal, every line of content | 100% on every recording, split screens included |
 | the page carries the screen's colour | 6,303 spans on the corpus; reaches HTML, terminal and the live view |
-| pages say honestly whether a component was read or carried | **12,596 components, 10,504 carried, 0 contradictions** |
-| a second agent CLI reads perfectly without training | **1111 frames of Freebuff at 100%** — Block, ToolCall, Thought and Diff — and it is the richest structured source in the corpus at 8.77 components a frame |
+| pages say honestly whether a component was read or carried | **13,308 components, 11,094 carried, 0 contradictions** |
+| a second agent CLI reads perfectly without training | **1,111 recorded frames across 21 runs; 1,090 scored at 100%** — Block, ToolCall, Thought and Diff — and the richest structured source in the corpus at 8.77 components a frame |
 | the model works off its training application | trained on one; **every component of every batch recorded since**; and on the eight non-Grok recordings, three of which have a floor low enough to prove anything — all three perfect. Five of those eight have a floor of 100% and prove nothing |
 | new screens, recorded after training, read perfectly | **every batch since training, every kind it held, nothing missed** — the per-batch numbers are in the report |
 | a split screen's panes hold their own components | both paths ask the same question before splitting; audited on model pages too |
 | a floating window is named | **`Frame`**, added in round 48 from a vim popup: the first kind added since the vocabulary settled, and the first that needed a boundary before it needed a predicate |
 | the hard recordings hold their shapes | **23 hard recordings**, all at 100% on score and both round trips: an agent in a pane, an agent beside a shell, two agents, two text buffers, and a word grid whose last row stops short |
 | an agent running in one pane of a split reads perfectly | 100% on the two recordings that drove the container (53.9% and 96.0% when it was written) |
-| every word the page holds reaches the browser document | 125 recordings **on both paths**, checked; markup arrives escaped |
-| every recording on this machine reads on either builder | **125 recordings, 3372 pages**, reader and model, no error |
+| every word the page holds reaches the browser document | 129 recordings **on both paths**, checked; markup arrives escaped |
+| every recording on this machine reads on either builder | **129 recordings, 3454 pages**, reader and model, no error |
 | every page a builder makes is consistent with its screen |  frames audited on **each** path, no violations |
 | the download works | **v0.66.0**, three platforms, verified by downloading it and running it |
 | the checks can fail | **31 scripts and 4 fuzz properties, each shown failing with the output kept** (`docs/checks.md`); thirteen refuse to pass on empty material and one has a clock |
@@ -46,16 +46,17 @@ the code constructs.
 
 ## What is not proven, or cannot be
 
-- **The training material is one agent's transcripts.** The model was trained on Grok alone. Freebuff, an npm TUI,
-  was later installed and recorded eleven times, and the model reproduces every component at 100% on it without ever
-  being trained on it — that is the generalisation evidence, and it rests on one second application. The other agent
-  CLIs — `claude`, `aider`, `codex`, `gemini`, `ollama`, `opencode` — were looked for in WSL and on Windows and none is
-  installed, so a field of applications is not available here.
+- **The training material is two agent CLIs and drawn programs.** The model was trained on 91 Codex CLI screens, 46
+  kept Grok Build screens and 16 non-agent programs. Freebuff, an npm TUI, was recorded 21 times (1,111 frames) and the
+  model reproduces every component at 100% on it without ever being trained on it — that is the generalisation evidence,
+  and it rests on one held-out application. Codex is now installed and trained on; the other agent CLIs — `claude`,
+  `aider`, `gemini`, `ollama`, `opencode` — are not installed, so a wider field is still not available here.
 - **Every screen came from this machine**, and most were chosen by me. Thirty-four clean batches is the
   strongest claim available; it is not the same as a stranger's workflow.
-- **The model is at its ceiling, and that is measured three ways.** 60% more corpus: +0.1% row
-  accuracy. A twentieth feature: worse on every screen family. Training on plain screens: three
-  times worse. The limit is the vocabulary, not the data.
+- **The model was at its ceiling on the axes measured first.** On the one-application corpus: 60% more corpus, +0.1%
+  row accuracy; a twentieth feature, worse on every screen family; training on plain screens, three times worse. The
+  retrain then found the one axis those measurements did not vary — the rare-kind weight — and raised held-out row
+  accuracy from 90.7% to 99.0%. The limit is the vocabulary, not the data.
 - **A perfect page score is partly the assembly's work.** The model's raw labels disagree with the
   reader on 2–12% of rows, and structural guards are what keep pages exact. That's by design, and it
   took a diagnostic to see it.
@@ -148,9 +149,10 @@ have been caught lying at least once.
 
 ## What I would do with another month
 
-1. **A consumer for the layout question.** `check-html` compares words and pane structure, but cannot tell
-   whether a page's *arrangement* matches the screen's; whether losing side-by-side layout matters is a
-   decision no consumer has asked for yet (ADR 0004's addendum records the measurement).
+1. **The layout question has an answer.** The consumer said side-by-side matters, so a framework-shaped page now
+   reads the row its own stylesheet states: a flex container, or a grid of two or more tracks, puts its block
+   children on one line (ADR 0010). `check-html-to-tui`'s fixture fell from ten lines to four. What remains is a
+   capture of a rendered DOM rather than a template.
 2. **A field of applications, on another machine.** One second agent is measured; the other agent CLIs are
    not installed here, so the vocabulary's generality still rests on one extra program.
 3. **A string, not a cell row.** A wide-character string is padded by the cell rule; closing that gap needs a

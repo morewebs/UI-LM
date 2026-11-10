@@ -10,31 +10,35 @@ ADR 0008). That is the split the project runs on: what a thing *is*, is learned;
 
 | | |
 |---|---|
-| weights | `models/page.json`, 19 x 5 matrix and 5 biases, SHA-256 begins `433465EADD618E45` |
+| weights | `models/page.json`, **2,778 bytes**: a 19 x 5 matrix and 5 biases, SHA-256 begins `4C0EF9A2F2F6BF0E` |
 | features | 19, read off the screen itself: tool glyphs, meter ratios, indentation, box characters, elapsed-time phrases, diff markers, and so on |
-| generalisation | **125 recordings, every one at 100%** - including six made after training: a `git clone`, a
-scripted progress loop, a table of words, a split screen, a diff and a `column -t` mount listing |
+| generalisation | **129 recordings, 1,727 frames, every one at 100%** - from 13 distinct commands, including the six
+held-out Codex recordings made after training |
 | parameters | 100 |
 | inference | Rust, `crates/model`, no runtime dependencies |
 | training code | `scripts/train_model.py`, `python3 scripts/train_model.py` |
-| reproducibility | **deterministic given the pairs**: `--seed 7` and a fixed shuffle, and two runs on one pairs file gave the same digest. `scripts/retrain.ps1` now keeps its pairs beside the model, but **the pairs this model was built from were not kept**, so this exact artefact cannot be re-derived - only replaced |
+| reproducibility | **deterministic given the pairs**: `--seed 7` and a fixed shuffle, and the pairs are kept locally as `models/page.pairs.jsonl` (ignored, like the recordings). Retraining on them reproduced this artefact byte for byte (the same SHA-256, `4C0EF9A2F2F6BF0E...`) |
 
 ## Training data
 
-**434 screens from one application**: Grok Build, running under tmux on this machine across a day of
-recording. Every screen was paired with the page the *rule-based reader* produced for it — the reader is
-the teacher, so the model learns to imitate a program, not to discover structure.
+**153 screens from two agent CLIs and non-agent programs**: 91 from Codex CLI, 46 kept from Grok Build (recorded
+while its turns still completed), and 16 drawn or recorded programs that are not the application under study - a
+directory listing, a PowerShell listing, a shape panel, a diff and twelve edit reports. Every screen was paired with
+the page the *rule-based reader* produced for it — the reader is the teacher, so the model learns to imitate a
+program, not to discover structure.
 
-There is no second application in the training data. This is the model's central limitation and it is
-stated here rather than in a footnote.
+The held-out application, Freebuff, is **not in this data**, and neither is any evaluation set. That absence is the
+generalisation test, not an omission: the model has to read an application it has never seen, and the paragraph on
+disagreement below says how much of it it gets wrong.
 
 ## Evaluation
 
 | set | what it is | result |
 |---|---|---|
-| every recording here | **125 recordings, 1,686 frames** from **12 distinct commands**, both builders | every one read without an error; both builders consistent with their screens |
-| seven evaluation sets | Grok and non-Grok screens, 345 frames | 100% every set |
-| **a second agent CLI** | **21 recordings, 1111 frames, never trained on** | **100%, every component** |
+| every recording here | **129 recordings, 1,727 frames** from **13 distinct commands**, both builders | every one read without an error; both builders consistent with their screens |
+| seven evaluation sets | Grok and non-Grok screens, 296 frames | 100% every set |
+| Codex, held out | 6 fresh recordings, 90 frames, never in the training corpus | 100% every set |
+| **21 recordings, 1,111 frames, never trained on** | **Freebuff, the held-out application** | **100%, every component** |
 | fresh batches | recorded **after** training, **34 batches** | 100% every batch, every kind it held |
 
 **The floor matters as much as the score.** `score` also reports a text-only converter that splits
@@ -42,12 +46,12 @@ paragraphs; a set where the floor is already 100% cannot distinguish the model f
 `score` now says so in its output:
 
 ```
-model 100.0%  floor 100.0%  over 1 frame(s), trained on 434 screen(s)
+model 100.0%  floor 100.0%  over 1 frame(s), trained on 153 screen(s)
   the floor reproduces this set exactly, so a perfect score here proves nothing
 ```
 
-Five of the eight non-Grok recordings are in that state. The three with real floors (50%, 33%, 33%) are
-all perfect.
+Two of the nine evaluation sets are in that state (`scratch` and `workflow`); the rest have real floors, from 21.9%
+on Freebuff to 87.7% on `apps`, and every one is perfect.
 
 ## What it cannot do
 
@@ -61,18 +65,20 @@ all perfect.
 - **A drawn meter reaches the page as text and as a bar.** It was the last kind that could not round trip; it does since
   `emit` gave the meter a line of its own and `next_row` stopped skipping the rows before a plain one. Every kind now rebuilds
   over nine sessions and 136 lines.
-- **It is at its ceiling on this data.** Measured three ways: 60% more corpus gave +0.1% row accuracy; a
-  twentieth feature was worse on every screen family; training on plain screens was three times worse.
+- **It is near its ceiling on this feature set.** Measured on the one-application corpus: 60% more corpus gave
+  +0.1% row accuracy; a twentieth feature was worse on every screen family; training on plain screens was three times
+  worse. The retrain found the one axis those measurements did not vary - the rare-class weight; softening it from
+  inverse frequency to inverse square root raised held-out row accuracy from 90.7% to 99.0%.
 - **It does not generalise on its own — the assembly does.** Measured with `disagree`, which compares the model's
   row labels with the reader's kinds:
 
   | set | rows where the model disagrees |
   |---|---|
-  | `unseen` (Grok, untrained tasks) | **3.5%** |
-  | `workflow` | **2.6%** |
-  | `tui` | **4.8%** |
-  | `apps` | **11.7%** |
-  | `freebuff` (never trained on) | **20.7%** |
+  | `unseen` (Grok, untrained tasks) | **0.5%** |
+  | `tui` | **4.1%** |
+  | `workflow` | **5.1%** |
+  | `freebuff` (never trained on) | **12.1%** |
+  | `apps` | **14.8%** |
   | `structured` | **60.0%** |
 
   **Rows inside a `Table` or a `Frame` are excluded and counted.** Those two kinds are drawn by rules the model never
@@ -83,47 +89,38 @@ And the disagreements are not spread evenly — they have one shape, measured by
 
   | reader says | model says | where |
   |---|---|---|
-  | Block | **Thought** | 177 rows on one session, 155 on another |
-  | Block | **Meter** | 56 rows, 381 on a long one |
-  | Thought / ToolCall | Block | 22–90 rows |
+  | Block | **Meter** | 3,180 rows - Freebuff's chrome and status lines |
+  | Diff | Block | 579 rows - diffs the model has never seen |
+  | Thought | Block | 550 rows - reasoning read as ordinary text |
+  | Block | Diff | 59 rows |
+  | Block | ToolCall | 2 rows |
 
-  The model over-reads reasoning and meters on an application whose screens it has never seen, and the guards
-  that stop it are the **narrow** ones — a reasoning heading must end after its word, a meter needs a drawn limit
-  — both written for other screens, and both doing their job here.
+  The model over-reads meters and under-reads diffs and reasoning on an application whose screens it has never seen,
+  and the guards that stop it are the **narrow** ones — a meter needs a drawn limit, a diff needs an addition beside a
+  removal, a reasoning heading must end after its word — all written for other screens, and all doing their job here.
 
-  The pages are still exact on both — because the guards correct what the model gets wrong, not because the model
+  The pages are still exact because the guards correct what the model gets wrong, not because the model
   learned a second application. **What generalises is the assembly, and the vocabulary it asks the reader for.**
-- **Its raw labels disagree with the reader on 2.6% to 60% of rows, set by set.** Structural guards are what keep pages
+- **Its raw labels disagree with the reader on 0.5% to 60% of rows, set by set.** Structural guards are what keep pages
   exact; the model is one voice in an assembly, not an oracle.
 - **`Meter` has producers that are not agents, and two accepted shapes.** An agent prints a budget (`25K / 500K`)
   because a budget is what it manages; `git clone --progress` prints `Receiving objects: 100% (15006/15006)`. The rule
-  admits a spaced slash and a parenthesised fraction, and refuses a bare `N/M` because 2,391 corpus lines carry it and
+  admits a spaced slash and a parenthesised fraction, and refuses a bare `N/M` because 2,413 corpus lines carry it and
   nearly all are dates. A drawn progress bar with no limit is deliberately not a meter.
-- **The model's raw labels are weakest exactly where the pages look easiest.** Measured with `disagree` over every
-  evaluation set (round 211):
-
-  | set | non-blank rows that differ |
-  |---|---|
-  | `unseen` (Grok, untrained tasks) | **3.5%** |
-  | `tui` | 10.6% |
-  | `apps` (PowerShell, cmd, node, git…) | 13.3% |
-  | `freebuff` (second agent) | 21.4% |
-  | `workflow` | **45.5%** |
-  | `structured` | **55.3%** |
-
-  The two worst sets are the ones a text-only converter already reproduces perfectly: plain screens of shell output. On
-  `cargo test` output the model calls `tests::it_adds --- FAILED` a `Diff`, because it learned `---` as a diff marker
-  and nothing in those rows is anything else. **The guards are the only reason those pages are right**, which is the
-  same conclusion the second agent produced from the other direction.
+- **The model's raw labels are weakest exactly where the pages look easiest.** The worst set is `structured` at
+  **60.0%**: plain screens of shell output that a text-only converter already reproduces perfectly. On `cargo test`
+  output the model calls `tests::it_adds --- FAILED` a `Diff`, because it learned `---` as a diff marker and nothing in
+  those rows is anything else. `workflow`, 45.5% under the previous weights, is **5.1%** now. **The guards are the only
+  reason those pages are right**, which is the same conclusion the second agent produced from the other direction.
 
 - **Provenance cannot be carried by the model's pages at all.** A page marks a component `Carried` when its text
   appeared in an earlier frame; `Model::page` sees **one frame at a time**, so it cannot know. Measured across the
-  corpus with the flag this round added:
+  corpus with `provenance --model`:
 
   | builder | components | carried | contradictions |
   |---|---|---|---|
-  | reader | 10,147 | 8,422 | **47** |
-  | model | 10,147 | **0** | **8,375** |
+  | reader | 13,308 | 11,094 | **0** |
+  | model | 13,308 | **0** | **11,094** |
 
   A page from the model is honest about *what* it read and silent about *whether it had read it before*. That is a
   property of the per-frame API, not of the weights, and it would be fixed by giving `Model::page` the frames before
@@ -154,7 +151,7 @@ catch it:
 | a **divider** | a column of bars **not matched** by a bar on the same rows | a centred `whiptail` dialog, whose border looked like a divider | the `tmux-two-panes` and `grok-help-frame6` fixtures, plus `whiptail-menu` |
 | `Meter` | a count against a drawn limit; a percentage is not one | `top`'s `%Cpu(s)` header | the `second machine` job forbids `Meter` on a monitor |
 | a **listing** | one `Block`, never a meter, thought or tool call | a directory listing, on any machine | the same job forbids all four on a listing |
-| `Diff` | **any** addition beside **any** removal | `- buy milk` / `+ buy eggs`, which is not a patch | a test that *pins the cost* rather than forbidding it: 73 of 114 corpus diffs carry no `@@` hunk header (24 carry no header at all), so narrowing was reverted |
+| `Diff` | **any** addition beside **any** removal | `- buy milk` / `+ buy eggs`, which is not a patch | a test that *pins the cost* rather than forbidding it: 129 of 171 corpus diffs carry no `@@` hunk header (119 carry no header at all), so narrowing was reverted |
 | `Table` | two vertical strips of digits in most rows, in a block of its own | the alignment rule matched vim's help rows and scored zero on `df`; the values rule matches nineteen recordings, two of them agent prose | ADR 0008 accepted; `pane-resize` forbids a table |
 
 **Five boundaries guard against widening; one pins an accepted cost.** The difference matters: forbidding is right

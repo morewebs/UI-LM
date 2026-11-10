@@ -15,7 +15,12 @@ param(
     [string]$OutDir = "corpus",
     [switch]$Keep,
     # The grok binary, when it should be part of the corpus.
-    [string]$Grok = "grok.exe"
+    [string]$Grok = "grok.exe",
+    # Skip the Grok scenarios. A retrain uses this when its Grok material is a kept corpus: on this
+    # machine the installed application's turns have failed since 2026-11-08 (the local model proxy
+    # answers `serialization error: missing field sequence_number`), so recording it yields welcome
+    # screens and nothing the model can learn a tool row or a thought from.
+    [switch]$SkipGrok
 )
 
 $ErrorActionPreference = "Stop"
@@ -54,6 +59,10 @@ $scenarios = @(
 $recorded = @()
 foreach ($scenario in $scenarios) {
     $sessionOut = Join-Path $sessions $scenario.name
+    if ($scenario.grok -and $SkipGrok) {
+        Write-Host "skipping $($scenario.name): -SkipGrok"
+        continue
+    }
     if ($scenario.grok -and -not (Get-Command $Grok -ErrorAction SilentlyContinue)) {
         Write-Host "skipping $($scenario.name): $Grok is not on PATH"
         continue

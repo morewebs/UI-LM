@@ -293,6 +293,29 @@ fn word_art_is_not_a_thought() {
 }
 
 #[test]
+fn a_prose_bullet_is_not_a_tool_call() {
+    // Codex wraps its answer in the same bullet it uses for tool rows; only the word after the bullet tells them
+    // apart. The model calls every bullet a tool call, and the page must not.
+    let page = page_of(&["• The first line is: alpha"], "ToolCall");
+    assert_eq!(kinds(&page), ["Block"]);
+}
+
+#[test]
+fn a_bullet_with_a_measured_tool_verb_is_a_tool_call() {
+    // Codex's own tool rows, each measured on recorded screens.
+    for line in [
+        "• Ran Get-Content notes.txt",
+        "• Explored 1 file",
+        "• Exited (status 1) git log",
+        "• Edited notes.txt (+1 -1)",
+        "• Added greeting.txt (+1 -0)",
+    ] {
+        let page = page_of(&[line], "ToolCall");
+        assert_eq!(kinds(&page), ["ToolCall"], "{line}");
+    }
+}
+
+#[test]
 fn a_reasoning_heading_the_model_called_a_tool_becomes_a_thought() {
     // Freebuff draws `• Thinking`; a model trained on Grok calls it a tool call. The reader calls it a
     // Thought, and four separate places in the label path had to be taught to ask the reader:
@@ -317,20 +340,20 @@ fn a_bullet_that_starts_with_thinking_is_not_reasoning() {
     );
 }
 
-// A bullet list at the margin reads as one tool call, and that boundary is deliberate.
+// A bullet list at the margin reads as one tool call when its words are measured tool verbs.
 //
 // Every application in the corpus draws a list inside a panel — a changelog, a menu — and the box
-// guard keeps those rows together as one `Block`. A bare list at the margin has never appeared, and no
-// rule here can tell `• Read the docs` from `• Read notes.txt` without inventing a vocabulary of verbs.
-// This test pins the boundary so that a future change cannot move it silently: either way it moves,
-// this line stops being true and somebody has to decide why.
+// guard keeps those rows together as one `Block`. For a bare list at the margin the verb vocabulary is
+// the boundary: `• Read the docs` and `• Read notes.txt` are the same row to a reader that cannot know
+// which is a command, and both stay `ToolCall`; `• Write tests` and `• The first line is` are prose and stay `Block`s
+// (ADR 0011). This test pins the boundary so a future change cannot move it silently.
 #[test]
 fn a_bare_bullet_list_reads_as_one_tool_call() {
     let page = page_of(&["• Read the docs", "• Write tests"], "Block");
     assert_eq!(
         kinds(&page),
-        vec!["ToolCall".to_owned()],
-        "the documented boundary"
+        vec!["ToolCall".to_owned(), "Block".to_owned()],
+        "a measured verb stays a tool row; an unmeasured one is prose"
     );
 }
 

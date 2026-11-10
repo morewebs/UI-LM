@@ -13,7 +13,14 @@ param(
     [string]$Model = "models/page.json",
     # How many independent recording batches to train on. Each batch is a full set of
     # scenarios, so this is the knob on corpus size.
-    [int]$TrainBatches = 2
+    [int]$TrainBatches = 2,
+    # Train on the legacy Grok corpus alone; only for measuring what one application teaches. The
+    # second training application is Codex, recorded by scripts/capture-codex.ps1 into corpus/codex.
+    [switch]$SkipCodex,
+    # The kept Grok recordings that stand in for fresh batches. The installed Grok's turns fail on
+    # this machine (the local proxy answers `serialization error: missing field sequence_number`),
+    # so the material that still draws Thought and ToolCall is what was recorded while it worked.
+    [string]$GrokCorpus = "corpus\grok-legacy"
 )
 
 # A child program can print a warning on stderr — a console control event, a missing hook —
@@ -55,7 +62,7 @@ function Record-Diffs([string]$name) {
 $trainSessions = @()
 foreach ($batch in 1..$TrainBatches) {
     $log = Join-Path $sessionRoot "corpus-$batch.txt"
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "scripts\build-corpus.ps1") -Keep -Out (Join-Path $sessionRoot "corpus$batch") *> $log
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "scripts\build-corpus.ps1") -SkipGrok -Keep -Out (Join-Path $sessionRoot "corpus$batch") *> $log
     # `-Out` is where the pairs are written; the recordings are kept in the script's own
     # scratch directory and it says where. Reading that rather than guessing is the
     # difference between training on the corpus and training on one screen.
@@ -108,6 +115,47 @@ time.sleep(2)
 }
 Write-Host "recorded $($edits.Count) edit screens"
 
+# The training application's material is a kept corpus, because its turns cannot be recorded on this machine any
+# more. It is local like the rest of the corpus; a missing one is said plainly rather than trained around, and a
+# corpus that holds no Thought or ToolCall row fails here rather than producing a model blind to those kinds.
+$grokRoot = if ([System.IO.Path]::IsPathRooted($GrokCorpus)) { $GrokCorpus } else { Join-Path $repo $GrokCorpus }
+$grokSessions = @()
+if (Test-Path $grokRoot) {
+    $grokSessions = @(Get-ChildItem -LiteralPath $grokRoot -Directory |
+        Where-Object { Test-Path (Join-Path $_.FullName "session.json") })
+}
+if ($grokSessions.Count -eq 0) {
+    Write-Host ("no Grok recordings at {0}: point -GrokCorpus at kept sessions recorded while the application worked" -f $grokRoot)
+    exit 1
+}
+$structured = 0
+foreach ($session in $grokSessions) {
+    $pages = @(& $capture page --session $session.FullName --all 2>$null)
+    if ($pages | Select-String -Pattern '"component":"(Thought|ToolCall)"' -Quiet) { $structured++ }
+    $trainSessions += $session.FullName
+}
+if ($structured -eq 0) {
+    Write-Host "the Grok recordings hold no Thought or ToolCall rows, so they cannot teach the model those kinds"
+    exit 1
+}
+Write-Host ("training on {0} kept Grok session(s), {1} holding structure" -f $grokSessions.Count, $structured)
+
+# The second training application: Codex CLI sessions. They are training data on purpose - the held-out application
+# remains Freebuff, which none of this touches. The folder is local like the rest of the corpus, so a missing one is
+# said plainly rather than trained around.
+$codexRoot = Join-Path $repo "corpus\codex"
+$codexSessions = @()
+if (Test-Path $codexRoot) {
+    $codexSessions = @(Get-ChildItem -LiteralPath $codexRoot -Directory |
+        Where-Object { Test-Path (Join-Path $_.FullName "session.json") })
+}
+if (-not $SkipCodex -and $codexSessions.Count -eq 0) {
+    Write-Host "no Codex recordings: run scripts\capture-codex.ps1, or pass -SkipCodex to train on the legacy Grok corpus alone"
+    exit 1
+}
+foreach ($session in $codexSessions) { $trainSessions += $session.FullName }
+Write-Host ("training on {0} Codex session(s)" -f $codexSessions.Count)
+
 # Training pairs.
 $pairs = Join-Path $sessionRoot "train.jsonl"
 $arguments = @("dataset", "--out", $pairs, "--scrub")
@@ -125,14 +173,16 @@ Write-Host ("pairs kept: {0} ({1:N0} bytes, sha256 {2})" -f $kept, (Get-Item $ke
     (Get-FileHash -LiteralPath $kept -Algorithm SHA256).Hash.Substring(0, 16))
 & python (Join-Path $repo "scripts\train_model.py") $pairs (Join-Path $repo $Model) | Write-Host
 
-# Two evaluations: a fresh batch from the training application, and one from others.
+# Two evaluations: a fresh batch of non-agent programs, and one from other applications. The training
+# application's own unseen material lives in the evaluation sets (check-all), not here: it cannot be recorded
+# again while its turns fail.
 $evalLog = Join-Path $sessionRoot "eval.txt"
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "scripts\build-corpus.ps1") -Keep -Out (Join-Path $sessionRoot "eval") *> $evalLog
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "scripts\build-corpus.ps1") -SkipGrok -Keep -Out (Join-Path $sessionRoot "eval") *> $evalLog
 $grokEval = @("score", "--model", $Model)
 $evalKept = (Get-Content -LiteralPath $evalLog | Select-String -Pattern 'recordings kept at (.+)$').Matches.Groups[1].Value.Trim()
 Get-ChildItem -LiteralPath $evalKept -Directory | ForEach-Object { $grokEval += @("--session", $_.FullName) }
 Write-Host ""
-Write-Host "=== unseen batch, training application ==="
+Write-Host "=== unseen batch, non-agent programs ==="
 & $capture @grokEval
 
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "scripts\build-nongrok.ps1") -Out (Join-Path $sessionRoot "nongrok") | Out-Null

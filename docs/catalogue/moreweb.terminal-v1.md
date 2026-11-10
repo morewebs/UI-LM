@@ -191,7 +191,7 @@ wants a bar and a reader that wants the number need not parse the screen.
 
 **Two shapes count as a limit, and both were measured.** A fraction drawn with spaces round the slash
 (`1 / 4 steps used`) and one drawn in parentheses (`Receiving objects: 100% (15006/15006)`). A bare `N/M`, does
-**not**: the corpus holds 2,391 of those and nearly all are dates - `10/17/2026  07:18 PM`. The kind has two
+**not**: the corpus holds 2,413 of those and nearly all are dates - `10/17/2026  07:18 PM`. The kind has two
 producers in the corpus, an agent's own quota line and `git clone --progress`.
 
 
@@ -223,7 +223,7 @@ surveyed standard can express: a per-line kind *and* per-span attributes at once
 | `Block` `shortcuts` | a recorded permission card (`Yes, proceed = y`) |
 | `ToolCall` | recorded screens (`Read notes.txt`, `Hook … failed`) |
 | `Meter` | recorded screens (`1.3K / 500K`) |
-| `Diff` | recorded screens — git, Freebuff under `cmd.exe`, a Python script and a shell script: 114 components in 16 recordings |
+| `Diff` | recorded screens — git, Freebuff under `cmd.exe`, Codex, a Python script and a shell script: 171 components in 18 recordings |
 | `Thought` | a recorded screen with reasoning raised: `♦ Thought for 3.0s` |
 | `Table` | recorded screens — `df`, `top`, `ls`, `pip`, PowerShell's `Format-Table` and the word grid: 62 components in 26 recordings |
 
@@ -335,6 +335,7 @@ someone else wrote**, because the shapes are the same ones:
 | `<br>` | a line break |
 | `<details><summary>` | the summary, and what it hides |
 | two elements a stylesheet puts side by side | **one space between them** - a width cannot be recovered from a class name |
+| a container the document's own stylesheet lays out in a row | **its block children on one line**, one space apart - `display: flex`, or a grid of two or more tracks; a flex column stays a column, and a row holding blocks is not glued (ADR 0010) |
 | `header`, `nav`, `footer`, `section`, `article`, `aside`, `main` | the text each one **owns**, with its children's taken by the children - a logo beside a nav appears once |
 | `<script>`, `<style>`, `<template>`, `<noscript>` | **nothing** - code and unrendered content are stripped before anything else looks at the document |
 

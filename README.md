@@ -16,13 +16,14 @@ terminal screen ──▶ page (structured) ──▶ GUI
 
 ## What the model is
 
-A softmax regression over **nineteen features** read from the screen itself — **100 parameters**, trained on **434
-screens** of one application. It ships in `models/page.json` and runs in Rust; scoring a session needs no Python and no
-toolchain.
+A softmax regression over **nineteen features** read from the screen itself — **100 parameters**, trained on **153
+screens** of two agent CLIs and a handful of drawn programs. It ships in `models/page.json` and runs in Rust; scoring a
+session needs no Python and no toolchain.
 
-It is small on purpose. Retraining on 60% more material bought **0.1%** of row accuracy; a twentieth feature was worse on
-every screen family; a sixteen-times-larger network added **0.4 points**. The evidence says the assembly generalises, not
-the model — so the assembly is where the work went. The numbers, the ceilings and the failures are in
+It is small on purpose. On the one-application corpus, 60% more material bought **0.1%** of row accuracy; a twentieth
+feature was worse on every screen family; a sixteen-times-larger network added **0.4 points**. The retrain found the
+one axis those measurements did not vary — the rare-kind weight — and the evidence still says the assembly generalises,
+not the model, so the assembly is where the work went. The numbers, the ceilings and the failures are in
 [docs/model-card.md](docs/model-card.md).
 
 ## What a page holds
@@ -142,7 +143,7 @@ powershell -File scripts/check-everything.ps1 # all 31 checks, about half an hou
 
 ## What is proven
 
-Against **125 recordings and 1,686 frames** from twelve distinct commands — two agent CLIs, `whiptail`, `vim`, `top`,
+Against **129 recordings and 1,727 frames** from thirteen distinct commands — three agent CLIs, `whiptail`, `vim`, `top`,
 `df`, `man`, `less`, `git`, `cmd` and PowerShell — gathered on two machines:
 
 - **The reader and the model both describe every evaluation frame, and both are consistent with their screens.** Seven
@@ -158,9 +159,9 @@ Against **125 recordings and 1,686 frames** from twelve distinct commands — tw
 
 ## What is not proven, and is not claimed
 
-- **The training material is one application's screens.** Every number rests on 434 screens of one agent CLI, because
-  only agents draw the components this vocabulary is for. The model reads other programs correctly; there was nothing in
-  them to train on.
+- **The training material is two agent CLIs and drawn programs.** Every number rests on 153 screens: 91 from Codex CLI,
+  46 kept from Grok Build, and 16 non-agent programs because only agents draw the components this vocabulary is for. The
+  held-out application, Freebuff, is **not** in that material — that absence is the generalisation test.
 - **The evaluation material is this machine's**, mostly chosen by whoever built the model. Fresh batches recorded after
   training are the strongest claim available, and it is a modest one.
 - **A live view is not continuous.** A frame exists at a settled screen, so a fast program yields fewer moments than it

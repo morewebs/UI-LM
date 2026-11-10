@@ -60,9 +60,10 @@ description of the screen, and anything that can read the page can rebuild the s
 
 ## What is not proven
 
-- **The vocabulary's generality rests on one second application.** Freebuff is now recorded 21 times
-  (1111 frames) and the untrained model reproduces every component; the other agent CLIs are not
-  installed on this machine, so a field of applications is still not available.
+- **The vocabulary's generality rests on one held-out application.** Freebuff is now recorded 21 times
+  (1,111 frames) and the model, which has never been trained on it, reproduces every component. Codex is
+  installed and now part of the training material; the other agent CLIs are not, so a wider field is still
+  not available.
 - **Wide-character strings.** A wide glyph fills two cells and the page records both, so a row's text
   reads `日 本 語`. The page is column-exact; the *string* is padded. Widths are measured correctly —
   a marker after two wide glyphs lands in the right column — so this is a format question, not a bug.
@@ -95,15 +96,16 @@ agent.
 ## What the second agent changed
 
 The one claim this project could not test for itself — *does the vocabulary generalise past the application it
-was built for?* — was tested. Freebuff, an npm TUI, was recorded **21 times, 1111 frames**, across reading,
-writing, diffing (including a staged **rename**), searching, a full fix cycle, two refusals, a repository it had
-never seen, and a session cut short by a quota:
+was built for?* — was tested. Freebuff, an npm TUI, was recorded **21 times, 1,111 frames** (1,090 of them scored), across
+reading, writing, diffing (including a staged **rename**), searching, a full fix cycle, two refusals, a repository
+it had never seen, and a session cut short by a quota:
 
 ```
 Block 8714/8714 · ToolCall 371/371 · Thought 550/550 · Diff 106/106, all reproduced
 ```
 
-The model was trained on Grok alone. And it changed four rules, every one of them narrow:
+The model was trained on two agent CLIs — Grok Build and Codex — and on non-agent programs; Freebuff was never in its
+material. And it changed four rules, every one of them narrow:
 
 - a **bullet** marks a tool row (`•` beside `♦`), but only when the next word is capitalised;
 - a **reasoning heading ends after its word** — `• Thinking about the problem` is a sentence, not reasoning;
@@ -113,9 +115,9 @@ The model was trained on Grok alone. And it changed four rules, every one of the
 
 ## What I would do next, in order
 
-1. **A consumer for the layout question.** A framework-shaped page reads as its blocks in document order, and a
-   page cannot carry a layout without a layout engine; whether losing side-by-side layout matters is a decision
-   no consumer has asked for yet (ADR 0004's addendum records the measurement).
+1. **The layout question is closed by the consumer.** Side-by-side matters; a framework-shaped page now reads the row
+   its own stylesheet states - a flex container or a grid of two or more tracks draws its block children on one line
+   (ADR 0010), and `check-html-to-tui`'s fixture fell from ten lines to four.
 2. **A field of applications, on another machine.** One second agent is measured; the other agent CLIs are not
    installed here, so the vocabulary's generality still rests on one extra program.
 3. **Keep distrusting the suite.** Every defect this month was in something nobody had pointed at material it

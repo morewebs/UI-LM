@@ -72,12 +72,12 @@ pages, if provenance contradicts itself, or if a page stops drawing back every l
 
 | claim | evidence |
 |---|---|
-| a screen's text becomes a page holding blocks, tool calls, meters, thoughts, diffs, frames, tables and panes | **seven kinds**, 1387 frames assembled at 100% given the reader's own answers |
+| a screen's text becomes a page holding blocks, tool calls, meters, thoughts, diffs, frames, tables and panes | **seven kinds**, 1431 frames assembled at 100% given the reader's own answers |
 | a page draws back every line of content | **0 sessions below 100%**, split screens and resized dividers included, on both reader and model pages |
-| the page carries the screen's styling | 10,956 components compared field by field, **0 differing** |
-| provenance is honest | 12,596 components, 10,504 carried, **0 contradictions** |
+| the page carries the screen's styling | 11,671 components compared field by field, **0 differing** |
+| provenance is honest | 13,308 components, 11,094 carried, **0 contradictions** |
 | the reader and the label path agree | every evaluation set at 100%, and every hard case on score, round trip and shape |
-| the model generalises off its training application | trained on Grok alone; **1111 frames of Freebuff at 100%** — Block 8714, ToolCall 371, Thought 550, Diff 106 |
+| the model generalises off its training applications | trained on Codex and the kept Grok sessions, never on Freebuff; **1,090 scored frames of Freebuff at 100%** — Block 8714, ToolCall 371, Thought 550, Diff 106 |
 | the download works | **v0.66.0** verified by downloading, unzipping, and running `version` and `score` on a real session |
 ## Fragile spots, and why they are written this way
 
@@ -111,9 +111,10 @@ Two questions are closed **by decision**, and each says what would reopen it:
    record can only measure the command it spawned. A `label` field would put an assertion beside the measurements the
    rest of the record is made of; the producer count stays a lower bound, printed with the wrapper (`wsl->sh`). Reopen
    if a consumer needs the name badly enough to accept a claimed one.
-2. **Whether losing side-by-side layout matters: no consumer has asked.** A framework-shaped page reads as its blocks
-   in document order and loses the CSS layout, and a page cannot carry a layout without a layout engine. Reopen with a
-   consumer that needs columns.
+2. **Whether losing side-by-side layout matters: the consumer answered yes.** A framework-shaped page no longer reads
+   as a column of blocks: the document's own stylesheet says which containers are rows - a flex container, or a grid of
+   two or more tracks - and the reader puts that container's block children on one line, one space apart. A flex column
+   stays a column, and a row holding blocks is not glued into one line (ADR 0010). It still cannot recover a width.
 
 Measured since, and recorded where a successor will look: the pane model is **two panes, side by side**, so a third
 pane reads as two and a stacked split reads as blocks in document order - both content-exact, both with reopening
@@ -125,9 +126,9 @@ all of which need either the machine or a decision that is not this document's t
 
 ## What was the second item, and is now done
 
-**A corpus from a second agent** — Freebuff, an npm TUI, installed and recorded 21 times: 1111 frames
+**A corpus from a second agent** — Freebuff, an npm TUI, installed and recorded 21 times: 1,111 frames
 across reading, writing, diffing (including a rename), searching, a full fix cycle, and two refusals. The model
-was trained on Grok alone and reproduces **every component at 100%**. `check-agents` holds it, and the
+has never been trained on it and reproduces **every component at 100%**. `check-agents` holds it, and the
 decisions that came out of it are in `docs/reports/2026-10-28-model.md`: a bullet marks a tool row, a reasoning
 heading ends after its word, a border ends in a corner, and the scrollbar column belongs to the terminal rather
 than to the application.
@@ -157,7 +158,7 @@ somebody gets round to the documents — which is what happened for twenty-four 
 shape, and **v0.66.0** verified by download and by asking the binary what it was built from (`version` prints the
 commit and a digest of the working tree).
 
-The corpus is **125 recordings, 1686 frames** per path, recorded from **12 distinct commands** — derived from the
+The corpus is **129 recordings, 1727 frames** per path, recorded from **13 distinct commands** — derived from the
 `command` field of every recording, which is the only definition that admits checking. Among them: Grok (the training
 application), Freebuff (a second agent CLI), `whiptail` (the only program here that draws a floating dialog), and
 `man`, `less`, `df`, `vim`, `top`, `git`, `cmd` and PowerShell — programs that are not agents at all.
@@ -187,9 +188,10 @@ refused was refused by counting something.
 ### Two questions this section used to ask, and their answers
 
 1. **A page that is not text.** A framework-shaped page - layout divs, CSS classes, no semantic tags - reads back as its
-   text in document order: inline spans join on a line, each block element is its own line, and no rows are invented
-   from CSS. That is the answer to "what does it say when it recognises nothing", and `check-html-to-tui` holds it with
-   a ten-line fixture. The cost is named: side-by-side layout becomes a column.
+   text in document order, and a row its own stylesheet declares is read as a row: inline spans join on a line, a flex
+   container's block cells join on a line one space apart, and no rows are invented from CSS the document does not
+   state (ADR 0010). `check-html-to-tui` holds the framework fixture - ten lines before the row rule, four after - so the
+   answer cannot change silently.
 2. **Producers are counted, and the count is a lower bound.** `scripts/measure-producers.py` reads every session's
    `command` and, where the wrapper names one, the inner program after `wsl.exe -e`. `Diff` has four commands (git,
    Freebuff under `cmd.exe`, a Python script, a shell script); `Frame` has two applications - vim's floating popup and
@@ -198,7 +200,7 @@ refused was refused by counting something.
 
 **The provenance contradiction is fixed.** `pages()` decides `carried` from the memory as it was **before** the frame,
 not from the set the loop is filling: two identical blocks in one frame are both `seen`, because neither was on screen
-earlier. The corpus measures **12,596 components, 10,504 carried, 0 contradictions**, and `check-corpus` now pins zero.
+earlier. The corpus measures **13,308 components, 11,094 carried, 0 contradictions**, and `check-corpus` now pins zero.
 The two earlier attempts failed because they also lost the restore step; the smallest test of the shape is
 `two_identical_blocks_in_one_frame_are_both_seen` in `crates/pages/src/lib.rs`.
 
@@ -209,12 +211,11 @@ The two earlier attempts failed because they also lost the restore step; the sma
    `eval/apps/mount-column` is the measured boundary: a `mount` listing through `column -t` is a table to a person,
    its cells hold spaces, and the page reads it as one `Block` that round trips 39/39 lines. **Next step:** none - a
    rule that accepted prose cells is ADR 0007's rejection.
-2. **The reader's silence is measured, and the answer is "the document's own blocks, in order".** A page built from
-   layout divs and CSS - the shape a framework emits - reads back as its text in document order: inline spans join on
-   a line, each block element is its own line. No rows are invented from CSS, and nothing is dropped.
-   `check-html-to-tui` holds a framework-shaped fixture and its ten lines, so the answer cannot change silently. A
-   real page from a sibling project on this machine (a server-rendered template, not a live app) read as 21 lines,
-   template syntax included. **Next step:** whether losing side-by-side layout is acceptable to a consumer, and a
+2. **The reader reads a row the document states, and its silence is measured.** A page built from layout divs and CSS
+   reads back as its text in document order; where the document's own stylesheet says a container is a row, its block
+   cells share one line (ADR 0010). No rows are invented from CSS the document does not state, and nothing is dropped.
+   `check-html-to-tui` holds a framework-shaped fixture and its four lines. A real page from a sibling project on this
+   machine (a server-rendered template, not a live app) read as 21 lines, template syntax included. **Next step:** a
    capture of an application's rendered DOM rather than a template.
 
 **None of these is a defect in the code that ships.** They are the frontiers: what the reader has not been shown,
